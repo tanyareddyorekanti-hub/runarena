@@ -1,0 +1,74 @@
+services:
+  api:
+    image: runarena-backend:1.0
+    build:
+      context: ./backend
+    environment:
+      DATABASE_PATH: /data/runarena.db
+      SECRET_KEY: ${SECRET_KEY:-development-only-change-this-secret-key-32chars}
+      TOKEN_MINUTES: 720
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      MAX_SOURCE_BYTES: 50000
+      MAX_ACTIVE_SUBMISSIONS: 3
+      MAX_SUBMISSIONS_PER_MINUTE: 12
+    volumes:
+      - runarena_data:/data
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges=true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  sandbox-image:
+    build:
+      context: ./sandbox
+    image: runarena-sandbox:1.0
+    command: ["/bin/sh", "-c", "echo RunArena sandbox image ready"]
+    restart: "no"
+
+  worker:
+    image: runarena-backend:1.0
+    build:
+      context: ./backend
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_PATH: /data/runarena.db
+      SECRET_KEY: ${SECRET_KEY:-development-only-change-this-secret-key-32chars}
+      RUNNER_IMAGE: runarena-sandbox:1.0
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      WORKER_POLL_SECONDS: 1.0
+    volumes:
+      - runarena_data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    network_mode: none
+    depends_on:
+      api:
+        condition: service_healthy
+      sandbox-image:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    image: runarena-frontend:1.0
+    build:
+      context: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  runarena_data:
